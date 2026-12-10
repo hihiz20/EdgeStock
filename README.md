@@ -80,6 +80,8 @@ POSTGRES_DB=edgestock python -m pytest -v
 - Unknown SKU is rejected without blocking the rest of the batch
 - 10 threads hit the last item at the same moment: exactly 1 applied, 9 conflicts, stock never negative (PostgreSQL only). With the row lock removed, 8 of the 10 requests succeed and the item is oversold
 
+See [benchmark results](benchmarks/RESULTS.md) for delta-pull savings, push throughput, and concurrency stress (including the PostgreSQL connection limit at 150 simultaneous requests).
+
 
 ## Limitations and next steps
 
