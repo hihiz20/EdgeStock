@@ -16,6 +16,7 @@ Offline-first inventory sync engine for warehouse scanners. Scans are saved loca
 | Re-downloading every item on reconnect wastes data | Cursor-based delta pull returns only rows changed since the device's last checkpoint |
 
 ## How it works
+<!-- Reminder: WRITE WHAT IS NECESSARY IN 1-3 or MORE -->
 
 **Scanning offline:** 
 
