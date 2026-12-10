@@ -17,9 +17,7 @@ Offline-first inventory sync engine for warehouse scanners. Scans are saved loca
 
 ## How it works
 
-<!-- WRITE THIS YOURSELF. 1–3 sentences each, in your own words. -->
-
-**Scanning offline:**
+**Scanning offline:** 
 
 **Pushing (idempotency):**
 
