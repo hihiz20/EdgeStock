@@ -7,6 +7,9 @@
 </head>
 <body>
   <h1>EdgeStock</h1>
+  <p>
+    <label><input type="checkbox" id="offline-toggle"> Simulate offline</label>
+  </p>
   <p>Status: <span id="status">loading…</span></p>
   <table border="1">
     <thead>
@@ -24,11 +27,51 @@
       meta: "key",            // small settings, like the pull cursor
     });
 
+    let simulatedOffline = false;  // set by the checkbox
+    let syncing = false;           // stops two syncs running at once
+    const BASE_DELAY = 2000;       // normal wait between syncs (ms)
+    const MAX_DELAY = 30000;       // longest wait when the network keeps failing
+    let retryDelay = BASE_DELAY;
+
     function setStatus(text) {
       document.getElementById("status").textContent = text;
     }
 
-    // Ask the server for everything that changed since our last checkpoint
+    function isOnline() {
+      return navigator.onLine && !simulatedOffline;
+    }
+
+    // Send every queued scan to the server, then remove the ones it answered
+    async function push() {
+      const outbox = await db.outbox_queue.toArray();  // oldest first
+      if (outbox.length === 0) return { sent: 0, conflicts: 0 };
+
+      const res = await fetch("/api/sync/push/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mutations: outbox.map(m => ({
+            mutation_id: m.mutation_id,
+            sku: m.sku,
+            delta: m.delta,
+          })),
+        }),
+      });
+      if (!res.ok) throw new Error(`Push failed: ${res.status}`);
+      const data = await res.json();
+
+      // Any answer (applied, duplicate, conflict, rejected) means the server is done with it
+      const answered = new Set(data.results.map(r => r.mutation_id));
+      const doneIds = outbox.filter(m => answered.has(m.mutation_id)).map(m => m.id);
+      await db.outbox_queue.bulkDelete(doneIds);
+
+      const conflicts = data.results.filter(
+        r => r.status === "conflict" || r.status === "rejected"
+      ).length;
+      return { sent: doneIds.length, conflicts };
+    }
+
+    // Get server changes since our checkpoint, keeping any scans not yet sent
     async function pull() {
       const saved = await db.meta.get("cursor");
       const since = saved ? saved.value : 0;
@@ -37,13 +80,54 @@
       if (!res.ok) throw new Error(`Pull failed: ${res.status}`);
       const data = await res.json();
 
-      // Save the items and the new cursor together
-      await db.transaction("rw", db.local_items, db.meta, async () => {
+      await db.transaction("rw", db.local_items, db.meta, db.outbox_queue, async () => {
+        // Server number + our unsent scans = what the screen should show
+        const pending = await db.outbox_queue.toArray();
+        for (const item of data.items) {
+          const unsent = pending
+            .filter(m => m.sku === item.sku)
+            .reduce((sum, m) => sum + m.delta, 0);
+          item.quantity += unsent;
+        }
         await db.local_items.bulkPut(data.items);
         await db.meta.put({ key: "cursor", value: data.cursor });
       });
 
       return data.items.length;
+    }
+
+    // One full sync: push first, then pull
+    async function syncOnce() {
+      if (syncing) return;
+
+      if (!isOnline()) {
+        const waiting = await db.outbox_queue.count();
+        setStatus(`Offline: ${waiting} scan(s) waiting`);
+        return;
+      }
+
+      syncing = true;
+      try {
+        const { sent, conflicts } = await push();
+        const pulled = await pull();
+        let msg = `Online: sent ${sent}, pulled ${pulled}`;
+        if (conflicts) msg += `, ${conflicts} rejected by server (see admin Conflict logs)`;
+        setStatus(msg);
+        retryDelay = BASE_DELAY;  // success: back to normal speed
+      } catch (err) {
+        retryDelay = Math.min(retryDelay * 2, MAX_DELAY);  // failure: wait longer each time
+        setStatus(`Sync failed, retrying in ${retryDelay / 1000}s`);
+        console.warn(err);
+      } finally {
+        syncing = false;
+        await render();
+      }
+    }
+
+    // Keep syncing forever, waiting longer after failures
+    async function syncLoop() {
+      await syncOnce();
+      setTimeout(syncLoop, retryDelay);
     }
 
     // A scan: change the local count now, and queue the change to send later
@@ -59,13 +143,14 @@
         await db.local_items.put(item);
 
         await db.outbox_queue.add({
-          mutation_id: crypto.randomUUID(),  // receipt ID the server uses to spot retries
+          mutation_id: crypto.randomUUID(),
           sku: sku,
           delta: delta,
         });
       });
 
       await render();
+      syncOnce();  // try to send right away if online
     }
 
     // Draw the table from the LOCAL database, not from the server
@@ -88,19 +173,17 @@
       `).join("");
     }
 
+    // Offline toggle and real network changes
+    document.getElementById("offline-toggle").addEventListener("change", (e) => {
+      simulatedOffline = e.target.checked;
+      syncOnce();
+    });
+    window.addEventListener("online", syncOnce);
+
     async function init() {
       await db.open();
-      await render();  // Show local data right away, even before the network answers
-
-      try {
-        const count = await pull();
-        setStatus(`Online: pulled ${count} change(s)`);
-      } catch (err) {
-        setStatus("Offline: showing local data");
-        console.warn(err);
-      }
-
-      await render();
+      await render();   // show local data right away
+      syncLoop();       // then start syncing in the background
     }
 
     init();
