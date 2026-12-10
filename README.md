@@ -33,7 +33,8 @@ Offline-first inventory sync engine for warehouse scanners. Scans are saved loca
 
 ## Tech stack
 
-- **Backend:** Python, Django, SQLite (dev), pytest + pytest-django
+- **Backend:** Python, Django, PostgreSQL (SQLite fallback for quick local runs), pytest + pytest-django
+- **CI:** GitHub Actions running the test suite against a PostgreSQL service on every push
 - **Client:** HTML, vanilla JavaScript, IndexedDB via Dexie.js
 
 ## API
@@ -66,10 +67,18 @@ Add a few items at `http://127.0.0.1:8000/admin/`, then open `http://127.0.0.1:8
 python -m pytest -v
 ```
 
+To run against PostgreSQL (needed for the concurrency test):
+
+```bash
+createdb edgestock
+POSTGRES_DB=edgestock python -m pytest -v
+```
+
 - Duplicate retry applies only once
 - Two scanners colliding on the last items: one applied, one conflict, no negative stock
 - Delta pull never misses updates across items
 - Unknown SKU is rejected without blocking the rest of the batch
+- 10 threads hit the last item at the same moment: exactly 1 applied, 9 conflicts, stock never negative (PostgreSQL only). With the row lock removed, 8 of the 10 requests succeed and the item is oversold
 
 ## Limitations and next steps
 
