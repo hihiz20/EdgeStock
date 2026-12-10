@@ -2,6 +2,10 @@ import uuid
 import pytest
 from .models import InventoryItem, ProcessedMutation, ConflictLog
 
+import threading
+from django.db import connection
+from django.test import Client
+
 PUSH_URL = "/api/sync/push/"
 PULL_URL = "/api/sync/pull/"
 
@@ -112,3 +116,40 @@ def test_unknown_sku_does_not_block_batch(client):
     log = ConflictLog.objects.get()
     assert str(log.mutation_id) == bad_id
     assert log.reason == "Unknown SKU"
+
+@pytest.mark.skipif(
+    connection.vendor != "postgresql",
+    reason="Row locks need PostgreSQL; SQLite ignores select_for_update",
+)
+@pytest.mark.django_db(transaction=True)
+def test_concurrent_scanners_on_last_item():
+    item = InventoryItem.objects.create(
+        sku="LAST-1", name="Last Item", category="Test", quantity=1
+    )
+    scanners = 10
+    gate = threading.Barrier(scanners)  # holds threads until all 10 are ready
+    statuses = []
+    statuses_lock = threading.Lock()   # so threads don't write to the list at once
+
+    def scanner():
+        try:
+            box = {"mutations": [{"mutation_id": str(uuid.uuid4()), "sku": "LAST-1", "delta": -1}]}
+            gate.wait(timeout=10)  # everyone fires at the same moment
+            res = Client().post(PUSH_URL, box, content_type="application/json")
+            with statuses_lock:
+                statuses.append(res.json()["results"][0]["status"])
+        finally:
+            connection.close()  # each thread opened its own DB connection
+
+    threads = [threading.Thread(target=scanner) for _ in range(scanners)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    item.refresh_from_db()
+    assert len(statuses) == scanners               # every scanner got an answer
+    assert statuses.count("applied") == 1          # exactly one winner
+    assert statuses.count("conflict") == scanners - 1
+    assert item.quantity == 0                      # never negative
+    assert ConflictLog.objects.count() == scanners - 1

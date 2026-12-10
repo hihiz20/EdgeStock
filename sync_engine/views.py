@@ -54,6 +54,7 @@ def push_updates(request):
                 continue
 
             # Lock the item so no other request changes it mid-check
+            # item = InventoryItem.objects.filter(sku=sku).first()
             item = InventoryItem.objects.select_for_update().filter(sku=sku).first()
 
             # Unknown SKU: reject this scan, but keep going with the rest of the batch
