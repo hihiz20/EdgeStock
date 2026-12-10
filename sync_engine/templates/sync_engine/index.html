@@ -11,6 +11,7 @@
     <label><input type="checkbox" id="offline-toggle"> Simulate offline</label>
   </p>
   <p>Status: <span id="status">loading…</span></p>
+  <p id="alert" style="color: #b00;"></p>
   <table border="1">
     <thead>
       <tr><th>SKU</th><th>Name</th><th>Qty</th><th></th><th>Sync</th></tr>
@@ -110,9 +111,16 @@
       try {
         const { sent, conflicts } = await push();
         const pulled = await pull();
-        let msg = `Online: sent ${sent}, pulled ${pulled}`;
-        if (conflicts) msg += `, ${conflicts} rejected by server (see admin Conflict logs)`;
-        setStatus(msg);
+        setStatus(`Online: sent ${sent}, pulled ${pulled}`);
+        
+        if (conflicts) {
+          // Keep this on screen for 30s. The status line changes every 2 seconds.
+          const alertBox = document.getElementById("alert");
+          alertBox.textContent =
+            `${conflicts} scan(s) rejected by server at ${new Date().toLocaleTimeString()}. See admin Conflict logs.`;
+          setTimeout(() => { alertBox.textContent = ""; }, 30000);
+        }
+
         retryDelay = BASE_DELAY;  // success: back to normal speed
       } catch (err) {
         retryDelay = Math.min(retryDelay * 2, MAX_DELAY);  // failure: wait longer each time
