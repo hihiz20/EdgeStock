@@ -75,3 +75,65 @@ python -m pytest -v
 - The page itself needs the server to load; a service worker would make it fully offline
 - No authentication or per-device identity
 - Conflicts are logged for review but not yet shown per item in the client
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser (scanner device)"]
+        UI["Table UI<br/>+1 / −1 buttons"]
+        subgraph IDB["IndexedDB (Dexie)"]
+            LI["local_items"]
+            OB["outbox_queue"]
+            META["meta (cursor)"]
+        end
+        SYNC["Sync loop<br/>push → pull<br/>exponential backoff"]
+    end
+
+    subgraph Server["Django server"]
+        PUSH["POST /api/sync/push/"]
+        PULL["GET /api/sync/pull/"]
+        subgraph DB["Database"]
+            INV["InventoryItem"]
+            PM["ProcessedMutation"]
+            CL["ConflictLog"]
+            SC["SyncCounter"]
+        end
+    end
+
+    UI -- "scan (one transaction)" --> LI
+    UI -- "scan (one transaction)" --> OB
+    LI -- "render" --> UI
+    SYNC -- "read queued scans" --> OB
+    SYNC -- "send batch" --> PUSH
+    SYNC -- "since_version = cursor" --> PULL
+    PUSH --> INV
+    PUSH --> PM
+    PUSH --> CL
+    INV --> SC
+    PULL -- "changed items + new cursor" --> SYNC
+    SYNC -- "update items + cursor" --> LI
+    SYNC --> META
+```
+
+### Life of one scan
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant C as Browser (IndexedDB)
+    participant S as Django server
+
+    U->>C: Click −1
+    C->>C: Update local_items + add to outbox (one transaction)
+    Note over C: Screen shows new number instantly, row = Pending
+    C->>S: POST /push/ (mutation_id, sku, delta)
+    S->>S: Seen this mutation_id? → "duplicate"
+    S->>S: Lock row, check stock ≥ 0
+    S-->>C: "applied" or "conflict"
+    C->>C: Remove answered scans from outbox
+    C->>S: GET /pull/?since_version=cursor
+    S-->>C: Changed items + new cursor
+    C->>C: Save items (+ any unsent scans), save cursor
+    Note over C: Row = Synced
+```
