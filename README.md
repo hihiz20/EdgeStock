@@ -84,11 +84,13 @@ See [benchmark results](benchmarks/RESULTS.md) for delta-pull savings, push thro
 
 
 ## Limitations and next steps
-
-- SQLite ignores `select_for_update()`, so row locking only takes effect on PostgreSQL; true concurrent-request tests need Postgres
-- The page itself needs the server to load; a service worker would make it fully offline
+- **Connection limit:** at 150 simultaneous requests, PostgreSQL's default 100-connection limit rejects some requests (they fail safely: nothing is oversold, and clients retry). Next step: connection pooling (psycopg pool or PgBouncer)
+- **Load testing:** concurrency benchmarks use threads in one Python process; a multi-process load test (gunicorn + Locust) would measure real capacity
+- **Push throughput:** each scan commits in its own transaction (~250 scans/sec); batching could raise this
+- **Offline page load:** the page itself needs the server to load; a service worker would make it fully offline
 - No authentication or per-device identity
 - Conflicts are logged for review but not yet shown per item in the client
+
 
 ## Architecture
 
