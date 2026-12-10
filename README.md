@@ -80,6 +80,7 @@ POSTGRES_DB=edgestock python -m pytest -v
 - Unknown SKU is rejected without blocking the rest of the batch
 - 10 threads hit the last item at the same moment: exactly 1 applied, 9 conflicts, stock never negative (PostgreSQL only). With the row lock removed, 8 of the 10 requests succeed and the item is oversold
 
+
 ## Limitations and next steps
 
 - SQLite ignores `select_for_update()`, so row locking only takes effect on PostgreSQL; true concurrent-request tests need Postgres
