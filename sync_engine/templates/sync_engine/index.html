@@ -37,7 +37,7 @@
       if (!res.ok) throw new Error(`Pull failed: ${res.status}`);
       const data = await res.json();
 
-      // Save the items and the new cursor together, so we never end up with one but not the other
+      // Save the items and the new cursor together
       await db.transaction("rw", db.local_items, db.meta, async () => {
         await db.local_items.bulkPut(data.items);
         await db.meta.put({ key: "cursor", value: data.cursor });
@@ -46,16 +46,44 @@
       return data.items.length;
     }
 
+    // A scan: change the local count now, and queue the change to send later
+    async function scan(sku, delta) {
+      await db.transaction("rw", db.local_items, db.outbox_queue, async () => {
+        const item = await db.local_items.get(sku);
+        if (item.quantity + delta < 0) {
+          setStatus(`Can't go below 0 for ${sku}`);
+          return;
+        }
+
+        item.quantity += delta;
+        await db.local_items.put(item);
+
+        await db.outbox_queue.add({
+          mutation_id: crypto.randomUUID(),  // receipt ID the server uses to spot retries
+          sku: sku,
+          delta: delta,
+        });
+      });
+
+      await render();
+    }
+
     // Draw the table from the LOCAL database, not from the server
     async function render() {
       const items = await db.local_items.toArray();
+      const outbox = await db.outbox_queue.toArray();
+      const pendingSkus = new Set(outbox.map(m => m.sku));
+
       document.getElementById("rows").innerHTML = items.map(item => `
         <tr>
           <td>${item.sku}</td>
           <td>${item.name}</td>
           <td>${item.quantity}</td>
-          <td></td>
-          <td>Synced</td>
+          <td>
+            <button onclick="scan('${item.sku}', -1)">−1</button>
+            <button onclick="scan('${item.sku}', 1)">+1</button>
+          </td>
+          <td>${pendingSkus.has(item.sku) ? "Pending" : "Synced"}</td>
         </tr>
       `).join("");
     }
