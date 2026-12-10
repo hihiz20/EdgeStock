@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>EdgeStock</title>
+  <script src="https://cdn.jsdelivr.net/npm/dexie@4/dist/dexie.min.js"></script>
+</head>
+<body>
+  <h1>EdgeStock</h1>
+  <p>Status: <span id="status">loading…</span></p>
+  <table border="1">
+    <thead>
+      <tr><th>SKU</th><th>Name</th><th>Qty</th><th></th><th>Sync</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <script>
+    // Local browser database. It survives refreshes and works offline.
+    const db = new Dexie("edgestock");
+    db.version(1).stores({
+      local_items: "sku",     // one row per product, looked up by SKU
+      outbox_queue: "++id",   // scans waiting to be sent, in order (FIFO)
+      meta: "key",            // small settings, like the pull cursor
+    });
+
+    function setStatus(text) {
+      document.getElementById("status").textContent = text;
+    }
+
+    // Ask the server for everything that changed since our last checkpoint
+    async function pull() {
+      const saved = await db.meta.get("cursor");
+      const since = saved ? saved.value : 0;
+
+      const res = await fetch(`/api/sync/pull/?since_version=${since}`);
+      if (!res.ok) throw new Error(`Pull failed: ${res.status}`);
+      const data = await res.json();
+
+      // Save the items and the new cursor together, so we never end up with one but not the other
+      await db.transaction("rw", db.local_items, db.meta, async () => {
+        await db.local_items.bulkPut(data.items);
+        await db.meta.put({ key: "cursor", value: data.cursor });
+      });
+
+      return data.items.length;
+    }
+
+    // Draw the table from the LOCAL database, not from the server
+    async function render() {
+      const items = await db.local_items.toArray();
+      document.getElementById("rows").innerHTML = items.map(item => `
+        <tr>
+          <td>${item.sku}</td>
+          <td>${item.name}</td>
+          <td>${item.quantity}</td>
+          <td></td>
+          <td>Synced</td>
+        </tr>
+      `).join("");
+    }
+
+    async function init() {
+      await db.open();
+      await render();  // Show local data right away, even before the network answers
+
+      try {
+        const count = await pull();
+        setStatus(`Online: pulled ${count} change(s)`);
+      } catch (err) {
+        setStatus("Offline: showing local data");
+        console.warn(err);
+      }
+
+      await render();
+    }
+
+    init();
+  </script>
+</body>
+</html>
