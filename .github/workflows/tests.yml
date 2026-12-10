@@ -5,6 +5,31 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+
+    # A temporary PostgreSQL server that runs next to the tests
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          POSTGRES_USER: edgestock
+          POSTGRES_PASSWORD: edgestock
+          POSTGRES_DB: edgestock
+        ports:
+          - 5432:5432
+        # Wait until Postgres is ready before running tests
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    # These switch Django to Postgres (same POSTGRES_DB switch you use locally)
+    env:
+      POSTGRES_DB: edgestock
+      POSTGRES_USER: edgestock
+      POSTGRES_PASSWORD: edgestock
+      POSTGRES_HOST: localhost
+
     steps:
       - uses: actions/checkout@v4
 
