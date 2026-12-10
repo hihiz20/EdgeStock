@@ -18,17 +18,30 @@ Offline-first inventory sync engine for warehouse scanners. Scans are saved loca
 ## How it works
 <!-- Reminder: WRITE WHAT IS NECESSARY IN 1-3 or MORE -->
 
-**Scanning offline:** 
+**Scanning offline:** When a user scans an item (clicks +1 or -1), the change is saved on the device first, not the server. The new quantity goes into local_items so the screen updates instantly, and the scan goes into outbox_queue to be sent later. The device can do the math offline because it already has the latest quantities from its last pull. Both saves happen in one transaction, so the screen never shows a change that isn't queued to be sent. 
 
-**Pushing (idempotency):**
+**Pushing (idempotency):** When the device is online, it sends its queued scans to the server. Each scan has three things: a `mutation_id` (a unique ID made on the device), the `sku`, and the `delta` (+1 or −1). Networks are unreliable: sometimes the server applies a scan but the reply gets lost, so the device sends it again. The server records every `mutation_id` it has processed in `ProcessedMutation`, so when the same scan arrives twice it skips the repeat and replies "duplicate". This prevents double-counting stock.
 
-**Conflicts:**
+*Example:* a scanner sends a −1 scan. The server applies it (10 → 9) and records its ID, but the Wi-Fi drops before the reply arrives. The scanner retries the same scan. The server finds the ID already recorded, skips it, and replies "duplicate". Stock stays at 9, not 8. If the first request had never reached the server, the retry would simply be applied once, so the result is correct either way.
+Sending a scan twice has the same effect as sending it once. That is what *idempotent* means.
 
-**Pulling (delta sync with a global cursor):**
+**Conflicts:** Two scanners can both take the last item while offline. When their scans reach the server, it locks that item's row first, so requests take turns: each one waits until the previous one finishes and then sees the updated quantity. If a scan would push stock below 0, the server rejects it as a conflict instead of saving a negative number, and records it in ConflictLog (scan ID, SKU, amount, reason) for a manager to review. The rejected scanner sees an alert.
+
+Example: 1 laptop left. Scanner A's −1 is processed first: 1 → 0. Scanner B's −1 waits for A, then sees 0 and is rejected. Without the lock, both could read "1 left" at the same moment and both succeed. A test with 10 simultaneous scanners showed 8 of 10 overselling without the lock, and exactly 1 succeeding with it.
+
+
+**Pulling (delta sync with a global cursor):** Pulling is how a device learns about changes made by other scanners. Every change on the server is stamped with the next number from one warehouse-wide counter (`SyncCounter`). Each device keeps a **cursor**: the highest number it has already seen, saved in IndexedDB. When pulling, the device sends its cursor, and the server returns only the items changed after it, plus a new cursor. So a device downloads only what changed, not the whole inventory.
+
+*Example:* a device's cursor is 25. Meanwhile, two other scanners change the iPhone and the AirPods, stamped 26 and 27. The device asks "what changed after 25?" and gets back just those two items and a new cursor of 27. With 50,000 items and 1 change, this sends 0.12 KB instead of 4.85 MB.
+
 
 **Why push before pull:**
 
+
+
 **Retry with exponential backoff:**
+
+
 
 ## Tech stack
 
