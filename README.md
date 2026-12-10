@@ -79,41 +79,22 @@ python -m pytest -v
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Browser["Browser (scanner device)"]
         UI["Table UI<br/>+1 / −1 buttons"]
-        subgraph IDB["IndexedDB (Dexie)"]
-            LI["local_items"]
-            OB["outbox_queue"]
-            META["meta (cursor)"]
-        end
-        SYNC["Sync loop<br/>push → pull<br/>exponential backoff"]
+        LOCAL["IndexedDB<br/>local_items · outbox_queue · cursor"]
+        SYNC["Sync loop<br/>push → pull · exponential backoff"]
     end
 
     subgraph Server["Django server"]
-        PUSH["POST /api/sync/push/"]
-        PULL["GET /api/sync/pull/"]
-        subgraph DB["Database"]
-            INV["InventoryItem"]
-            PM["ProcessedMutation"]
-            CL["ConflictLog"]
-            SC["SyncCounter"]
-        end
+        API["POST /push/ · GET /pull/"]
+        DB[("Database<br/>InventoryItem · ProcessedMutation<br/>ConflictLog · SyncCounter")]
     end
 
-    UI -- "scan (one transaction)" --> LI
-    UI -- "scan (one transaction)" --> OB
-    LI -- "render" --> UI
-    SYNC -- "read queued scans" --> OB
-    SYNC -- "send batch" --> PUSH
-    SYNC -- "since_version = cursor" --> PULL
-    PUSH --> INV
-    PUSH --> PM
-    PUSH --> CL
-    INV --> SC
-    PULL -- "changed items + new cursor" --> SYNC
-    SYNC -- "update items + cursor" --> LI
-    SYNC --> META
+    UI <--> LOCAL
+    LOCAL <--> SYNC
+    SYNC <-->|"HTTP + JSON"| API
+    API <--> DB
 ```
 
 ### Life of one scan
