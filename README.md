@@ -35,12 +35,10 @@ Example: 1 laptop left. Scanner A's −1 is processed first: 1 → 0. Scanner B'
 *Example:* a device's cursor is 25. Meanwhile, two other scanners change the iPhone and the AirPods, stamped 26 and 27. The device asks "what changed after 25?" and gets back just those two items and a new cursor of 27. With 50,000 items and 1 change, this sends 0.12 KB instead of 4.85 MB.
 
 
-**Why push before pull:**
+**Why push before pull:** The device sends its own scans first, then pulls. If it pulled first, the server's numbers wouldn't include the device's unsent scans yet, so the screen would briefly jump back to old values. Pushing first means the pull returns the final state, including this device's changes and everyone else's. Any scans made during the sync stay in the outbox, and `pull()` adds them on top of the server's numbers so the screen stays correct.
 
 
-
-**Retry with exponential backoff:**
-
+**Retry with exponential backoff:** The device tries to sync every 2 seconds. If a sync fails (server down, no network), the scans stay safely in the outbox and the device waits longer before each retry: 4s, 8s, 16s, up to a maximum of 30s. This avoids flooding a struggling server with constant retries from many devices, and saves battery and data. As soon as a sync succeeds, the wait resets to 2 seconds.
 
 
 ## Tech stack
