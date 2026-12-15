@@ -4,7 +4,7 @@
 
 Offline-first inventory sync engine for warehouse scanners. Scans are saved locally with no network wait, queued in an outbox, and synced to a Django server when the connection returns. Retries never double-count, and simultaneous offline edits never push stock below zero.
 
-![demo](PASTE_DEMO_VIDEO_OR_GIF_HERE)
+<!-- ![demo] -->
 
 ## Problems it solves
 
